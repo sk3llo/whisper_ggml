@@ -70,6 +70,10 @@ import 'package:whisper_ggml/whisper_ggml.dart';
 
 final controller = WhisperController();
 
+// Once per install: downloads the model (tiny is about 75 MB) and checks it
+// against its published SHA-256. Later calls return the file on disk.
+await controller.downloadModel(WhisperModel.tiny);
+
 final result = await controller.transcribe(
   model: WhisperModel.tiny,
   audioPath: '/path/to/audio.wav',
@@ -109,13 +113,17 @@ for (final segment in result?.transcription.segments ?? []) {
 This detects turn boundaries; it does not label or count speakers. With
 regular models `diarize` has no effect.
 
-The model is downloaded automatically on first use. Input is converted to a
-16 kHz mono WAV in a private folder of the app's temporary directory, which
-is deleted after transcription. Android, iOS and macOS convert with the
-bundled FFmpeg. Windows and Linux use an `ffmpeg` executable on `PATH` when
-present (on Linux, `apt install ffmpeg` or equivalent); otherwise the input
-must already be a 16 kHz mono WAV (the format the `record` package produces
-with `AudioEncoder.wav`, `sampleRate: 16000`, `numChannels: 1`).
+`transcribe` and `transcribeLive` don't download the model: call
+`downloadModel` first, as in the quick start. A failed download throws and
+leaves nothing behind, so calling it again retries.
+
+Input is converted to a 16 kHz mono WAV in a private folder of the app's
+temporary directory, which is deleted after transcription. Android, iOS and
+macOS convert with the bundled FFmpeg. Windows and Linux use an `ffmpeg`
+executable on `PATH` when present (on Linux, `apt install ffmpeg` or
+equivalent); otherwise the input must already be a 16 kHz mono WAV (the
+format the `record` package produces with `AudioEncoder.wav`,
+`sampleRate: 16000`, `numChannels: 1`).
 
 ## Live (streaming) transcription
 
@@ -129,6 +137,8 @@ final pcmStream = await recorder.startStream(const RecordConfig(
   sampleRate: 16000,
   numChannels: 1,
 ));
+
+await controller.downloadModel(WhisperModel.base); // once per install
 
 final session = await controller.transcribeLive(
   model: WhisperModel.base,

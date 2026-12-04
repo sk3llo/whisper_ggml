@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:universal_io/io.dart';
 import 'package:whisper_ggml/src/models/whisper_model.dart';
 
+import 'model_download.dart';
 import 'models/whisper_result.dart';
 import 'whisper.dart';
 import 'whisper_live.dart';
@@ -201,21 +202,24 @@ class WhisperController {
     return '$_dir/ggml-${model.modelName}.bin';
   }
 
-  /// Download [model] to [destinationPath]
+  /// Downloads [model] to [getPath], unless a complete copy is already
+  /// there, and returns its path.
+  ///
+  /// [transcribe] and [transcribeLive] use this file but never download it,
+  /// so call this first. The download streams to a temporary file and only
+  /// replaces the model once its size and SHA-256 match the published
+  /// file: a failed download throws an [HttpException] and leaves nothing
+  /// behind, so it can simply be retried. A file of the wrong size at the
+  /// path, such as an error page an earlier version saved as the model, is
+  /// downloaded again. Concurrent calls share one download.
   Future<String> downloadModel(WhisperModel model) async {
-    if (!File(await getPath(model)).existsSync()) {
-      final request = await HttpClient().getUrl(model.modelUri);
-
-      final response = await request.close();
-
-      final bytes = await consolidateHttpClientResponseBytes(response);
-
-      final File file = File(await getPath(model));
-      await file.writeAsBytes(bytes);
-
-      return file.path;
-    } else {
-      return await getPath(model);
-    }
+    final String path = await getPath(model);
+    await downloadIfMissing(
+      model.modelUri,
+      File(path),
+      size: model.sizeBytes,
+      sha256: model.sha256,
+    );
+    return path;
   }
 }
