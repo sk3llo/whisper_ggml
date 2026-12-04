@@ -12,7 +12,9 @@ dependencies:
     sdk: flutter
 
   ffi: ^2.1.4
-  ffmpeg_kit_flutter_new_min: ^2.1.0
+  # 3.4.2 is the first release with the CVE-2026-8461 (MagicYUV) fix on
+  # Android, iOS and macOS. Not 4.x: it needs macOS 11 (this plugin: 10.15).
+  ffmpeg_kit_flutter_new_min: ^3.4.2
   freezed_annotation: ^3.0.0
   json_annotation: ^4.9.0
   plugin_platform_interface: ^2.1.8

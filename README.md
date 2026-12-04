@@ -59,6 +59,10 @@ Requires Dart 3.7+ (Flutter 3.29+). On iOS, set the deployment target to
 On iOS and macOS the plugin supports both Swift Package Manager (the default
 since Flutter 3.44) and CocoaPods; Flutter picks whichever your app uses.
 
+On Windows and Linux, the `ffmpeg_kit_flutter_new_min` dependency downloads
+a prebuilt FFmpeg from GitHub while your app builds. Linux builds also need
+`libjson-glib-dev` (Fedora: `json-glib-devel`).
+
 ## Quick start
 
 ```dart
