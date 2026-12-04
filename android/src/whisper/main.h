@@ -14,6 +14,9 @@ extern "C"
 #endif
 
     FUNCTION_ATTRIBUTE
+    void whisper_ggml_free_response(char *response);
+
+    FUNCTION_ATTRIBUTE
     char *request(char *body);
 
 #ifdef __cplusplus

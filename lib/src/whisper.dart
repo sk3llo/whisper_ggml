@@ -23,6 +23,9 @@ export 'whisper_audio_convert.dart';
 /// Native request type
 typedef WReqNative = Pointer<Utf8> Function(Pointer<Utf8> body);
 
+typedef _FreeResponseNative = Void Function(Pointer<Utf8> response);
+typedef _FreeResponseDart = void Function(Pointer<Utf8> response);
+
 /// Entry point
 class Whisper {
   /// [model] is required
@@ -52,19 +55,25 @@ class Whisper {
     required WhisperRequestDto whisperRequest,
   }) async {
     return Isolate.run(() async {
+      final DynamicLibrary lib = _openLib();
+      final WReqNative request =
+          lib.lookupFunction<WReqNative, WReqNative>('request');
+      // Responses must go back to the library's own free: on Windows,
+      // Dart's malloc.free is CoTaskMemFree, a different allocator.
+      final _FreeResponseDart freeResponse =
+          lib.lookupFunction<_FreeResponseNative, _FreeResponseDart>(
+        'whisper_ggml_free_response',
+      );
+
       final Pointer<Utf8> data =
           whisperRequest.toRequestString().toNativeUtf8();
-      final Pointer<Utf8> res = _openLib()
-          .lookupFunction<WReqNative, WReqNative>('request')
-          .call(data);
-
-      final Map<String, dynamic> result =
-          json.decode(res.toDartString()) as Map<String, dynamic>;
-
+      final Pointer<Utf8> res = request(data);
       malloc.free(data);
-      // Native responses are malloc'd specifically so this free is valid.
-      malloc.free(res);
-      return result;
+      try {
+        return json.decode(res.toDartString()) as Map<String, dynamic>;
+      } finally {
+        freeResponse(res);
+      }
     });
   }
 

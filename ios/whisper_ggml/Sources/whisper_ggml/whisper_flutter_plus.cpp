@@ -31,8 +31,7 @@ char *jsonToChar(json jsonData)
     // across the FFI boundary. Replace invalid bytes with U+FFFD instead.
     std::string result =
         jsonData.dump(-1, ' ', false, json::error_handler_t::replace);
-    // malloc, not new[]: callers across the FFI boundary free this
-    // with the C allocator (Dart's malloc.free).
+    // malloc, not new[]: whisper_ggml_free_response releases it with free().
     char *ch = (char *)malloc(result.size() + 1);
     strcpy(ch, result.c_str());
     return ch;
@@ -567,6 +566,14 @@ json transcribe(json jsonBody)
 
 extern "C"
 {
+    // Frees a response from request() or a stream_* function. The Dart side
+    // frees every response here, never with its own malloc.free, which is
+    // a different allocator (CoTaskMemFree) on Windows.
+    void whisper_ggml_free_response(char *response)
+    {
+        free(response);
+    }
+
     char *request(char *body)
     {
         json jsonBody = json::parse(body);

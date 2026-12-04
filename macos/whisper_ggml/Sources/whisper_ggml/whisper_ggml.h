@@ -11,6 +11,8 @@ extern "C"
 {
 #endif
 
+void whisper_ggml_free_response(char *response);
+
 char *request(char *body);
 
 #ifdef __cplusplus

@@ -13,6 +13,8 @@ typedef _StreamFeedNative = Pointer<Utf8> Function(
     Pointer<Float> pcm, Int32 nSamples);
 typedef _StreamFeedDart = Pointer<Utf8> Function(Pointer<Float> pcm, int n);
 typedef _StreamStopNative = Pointer<Utf8> Function();
+typedef _FreeResponseNative = Void Function(Pointer<Utf8> response);
+typedef _FreeResponseDart = void Function(Pointer<Utf8> response);
 
 /// A running live transcription session.
 ///
@@ -188,6 +190,8 @@ void _liveWorker(SendPort toMain) {
   final feed = lib.lookupFunction<_StreamFeedNative, _StreamFeedDart>('stream_feed');
   final stopFn =
       lib.lookupFunction<_StreamStopNative, _StreamStopNative>('stream_stop');
+  final freeResponse = lib.lookupFunction<_FreeResponseNative,
+      _FreeResponseDart>('whisper_ggml_free_response');
 
   final ReceivePort inbox = ReceivePort();
   toMain.send(['ready', inbox.sendPort]);
@@ -195,12 +199,14 @@ void _liveWorker(SendPort toMain) {
   String lastPartial = '';
   int pendingByte = -1; // odd trailing byte carried into the next chunk
 
+  // Responses must go back to the library's own free: on Windows,
+  // Dart's malloc.free is CoTaskMemFree, a different allocator.
   Map<String, dynamic> parse(Pointer<Utf8> res) {
-    final Map<String, dynamic> result =
-        json.decode(res.toDartString()) as Map<String, dynamic>;
-    // The native side allocates responses with malloc for exactly this free.
-    malloc.free(res);
-    return result;
+    try {
+      return json.decode(res.toDartString()) as Map<String, dynamic>;
+    } finally {
+      freeResponse(res);
+    }
   }
 
   inbox.listen((dynamic message) {
