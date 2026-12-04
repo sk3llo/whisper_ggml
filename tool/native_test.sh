@@ -3,10 +3,7 @@
 # example app (and with it the plugin), fetches ggml-tiny.bin into a cache,
 # checks its SHA-256, then runs `flutter test test_native`.
 #   tool/native_test.sh [flutter test arguments]
-#
-# On Windows: `flutter build windows --debug` in example/, put
-# example\build\windows\x64\runner\Debug first on PATH, set
-# WHISPER_GGML_MODEL and WHISPER_GGML_WAV, then `flutter test test_native`.
+# tool/native_test.ps1 does the same on Windows; see test_native/README.md.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
