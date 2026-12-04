@@ -4,6 +4,7 @@ import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:universal_io/io.dart';
 import 'package:whisper_ggml/src/models/whisper_model.dart';
 import 'package:whisper_ggml/src/whisper_audio_convert.dart';
@@ -82,10 +83,16 @@ class Whisper {
         onProgress == null
             ? null
             : NativeCallable<Void Function(Int32)>.listener(onProgress);
+    Directory? workDir;
     try {
+      // The WAV goes in a private temp folder, never next to the input: the
+      // input's folder may be read-only or already hold a file of that name.
+      workDir = await (await getTemporaryDirectory()).createTemp(
+        'whisper_ggml_',
+      );
       final WhisperAudioConvert converter = WhisperAudioConvert(
         audioInput: File(transcribeRequest.audio),
-        audioOutput: File('${transcribeRequest.audio}.wav'),
+        audioOutput: File('${workDir.path}${Platform.pathSeparator}audio.wav'),
       );
 
       final File? convertedFile = await converter.convert();
@@ -111,6 +118,13 @@ class Whisper {
       rethrow;
     } finally {
       progressCallable?.close();
+      if (workDir != null) {
+        try {
+          await workDir.delete(recursive: true);
+        } on FileSystemException catch (e) {
+          debugPrint('Could not delete ${workDir.path}: $e');
+        }
+      }
     }
   }
 

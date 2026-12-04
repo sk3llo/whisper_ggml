@@ -21,14 +21,11 @@ class WhisperAudioConvert {
   /// Overwriten if already exist
   final File audioOutput;
 
-  /// convert [audioInput] to wav file
-  Future<File?> convert() async {
-    if (Platform.isWindows || Platform.isLinux) {
-      return _convertWithFfmpegCli();
-    }
-
-    final FFmpegSession session = await FFmpegKit.execute(
-      [
+  /// FFmpeg arguments that convert [audioInput] to a 16 kHz mono 16-bit WAV
+  /// at [audioOutput]. Each path is one element, so spaces or quotes in a
+  /// path never split it into several arguments.
+  @visibleForTesting
+  List<String> get ffmpegArguments => <String>[
         '-y',
         '-i',
         audioInput.path,
@@ -39,7 +36,19 @@ class WhisperAudioConvert {
         '-c:a',
         'pcm_s16le',
         audioOutput.path,
-      ].join(' '),
+      ];
+
+  /// convert [audioInput] to wav file
+  Future<File?> convert() async {
+    if (Platform.isWindows || Platform.isLinux) {
+      return _convertWithFfmpegCli();
+    }
+
+    // Not FFmpegKit.execute: it re-splits one command string on spaces and
+    // quotes, which breaks paths such as "New Recording 2.m4a" and lets a
+    // file name add FFmpeg options.
+    final FFmpegSession session = await FFmpegKit.executeWithArguments(
+      ffmpegArguments,
     );
 
     final ReturnCode? returnCode = await session.getReturnCode();
@@ -57,24 +66,18 @@ class WhisperAudioConvert {
     return null;
   }
 
-  /// ffmpeg_kit has no Windows or Linux implementation, so those platforms
-  /// use an `ffmpeg` executable from PATH instead. Returns null when ffmpeg
-  /// is missing or fails; callers then transcribe the original file, which
-  /// works as long as it is already a 16 kHz mono WAV.
+  /// Windows and Linux convert with an `ffmpeg` executable from PATH.
+  /// ffmpeg_kit_flutter_new_min 3.x builds for both, but its Linux build
+  /// cannot load its own library in a Flutter app (fixed in 4.0, which needs
+  /// macOS 11), so desktop keeps the PATH executable for now. Returns null
+  /// when ffmpeg is missing or fails; callers then transcribe the original
+  /// file, which works as long as it is already a 16 kHz mono WAV.
   Future<File?> _convertWithFfmpegCli() async {
     try {
-      final ProcessResult result = await Process.run('ffmpeg', [
-        '-y',
-        '-i',
-        audioInput.path,
-        '-ar',
-        '16000',
-        '-ac',
-        '1',
-        '-c:a',
-        'pcm_s16le',
-        audioOutput.path,
-      ]);
+      final ProcessResult result = await Process.run(
+        'ffmpeg',
+        ffmpegArguments,
+      );
       if (result.exitCode == 0) {
         return audioOutput;
       }
