@@ -40,7 +40,7 @@ class WhisperAudioConvert {
 
   /// convert [audioInput] to wav file
   Future<File?> convert() async {
-    if (Platform.isWindows || Platform.isLinux) {
+    if (Platform.isLinux) {
       return _convertWithFfmpegCli();
     }
 
@@ -66,12 +66,12 @@ class WhisperAudioConvert {
     return null;
   }
 
-  /// Windows and Linux convert with an `ffmpeg` executable from PATH.
-  /// ffmpeg_kit_flutter_new_min 3.x builds for both, but its Linux build
-  /// cannot load its own library in a Flutter app (fixed in 4.0, which needs
-  /// macOS 11), so desktop keeps the PATH executable for now. Returns null
-  /// when ffmpeg is missing or fails; callers then transcribe the original
-  /// file, which works as long as it is already a 16 kHz mono WAV.
+  /// Linux converts with an `ffmpeg` executable from PATH:
+  /// ffmpeg_kit_flutter_new_min 3.x's Linux build cannot load its own
+  /// library in a Flutter app (fixed in 4.0, which needs macOS 11). Returns
+  /// null when ffmpeg is missing or fails; callers then transcribe the
+  /// original file, which works as long as it is already a 16 kHz 16-bit
+  /// WAV.
   Future<File?> _convertWithFfmpegCli() async {
     try {
       final ProcessResult result = await Process.run(

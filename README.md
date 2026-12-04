@@ -117,13 +117,13 @@ regular models `diarize` has no effect.
 `downloadModel` first, as in the quick start. A failed download throws and
 leaves nothing behind, so calling it again retries.
 
-Input is converted to a 16 kHz mono WAV in a private folder of the app's
-temporary directory, which is deleted after transcription. Android, iOS and
-macOS convert with the bundled FFmpeg. Windows and Linux use an `ffmpeg`
-executable on `PATH` when present (on Linux, `apt install ffmpeg` or
-equivalent); otherwise the input must already be a 16 kHz mono WAV (the
-format the `record` package produces with `AudioEncoder.wav`,
-`sampleRate: 16000`, `numChannels: 1`).
+A 16 kHz 16-bit PCM WAV, mono or stereo, is transcribed as it is: that is
+what the `record` package writes with `AudioEncoder.wav`,
+`sampleRate: 16000` and `numChannels: 1`. Anything else is first converted
+to one in a private folder of the app's temporary directory, which is
+deleted afterwards. Android, iOS, macOS and Windows convert with the bundled
+FFmpeg. Linux uses an `ffmpeg` executable on `PATH` (`apt install ffmpeg` or
+equivalent) and without one needs such a WAV.
 
 ## Live (streaming) transcription
 

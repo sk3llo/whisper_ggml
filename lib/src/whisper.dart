@@ -16,6 +16,7 @@ import 'models/requests/version_request.dart';
 import 'models/responses/whisper_transcribe_response.dart';
 import 'models/responses/whisper_version_response.dart';
 import 'models/whisper_dto.dart';
+import 'whisper_wav.dart';
 
 export 'models/_models.dart';
 export 'whisper_audio_convert.dart';
@@ -94,25 +95,26 @@ class Whisper {
             : NativeCallable<Void Function(Int32)>.listener(onProgress);
     Directory? workDir;
     try {
-      // The WAV goes in a private temp folder, never next to the input: the
-      // input's folder may be read-only or already hold a file of that name.
-      workDir = await (await getTemporaryDirectory()).createTemp(
-        'whisper_ggml_',
-      );
-      final WhisperAudioConvert converter = WhisperAudioConvert(
-        audioInput: File(transcribeRequest.audio),
-        audioOutput: File('${workDir.path}${Platform.pathSeparator}audio.wav'),
-      );
-
-      final File? convertedFile = await converter.convert();
-
-      final TranscribeRequest req = transcribeRequest.copyWith(
-        audio: convertedFile?.path ?? transcribeRequest.audio,
-      );
+      String audio = transcribeRequest.audio;
+      if (!await isWhisperWav(File(audio))) {
+        // The WAV goes in a private temp folder, never next to the input:
+        // the input's folder may be read-only or already hold a file of that
+        // name.
+        workDir = await (await getTemporaryDirectory()).createTemp(
+          'whisper_ggml_',
+        );
+        final File? converted = await WhisperAudioConvert(
+          audioInput: File(audio),
+          audioOutput: File(
+            '${workDir.path}${Platform.pathSeparator}audio.wav',
+          ),
+        ).convert();
+        audio = converted?.path ?? audio;
+      }
 
       final Map<String, dynamic> result = await _request(
         whisperRequest: TranscribeRequestDto.fromTranscribeRequest(
-          req,
+          transcribeRequest.copyWith(audio: audio),
           modelPath,
           progressCallbackAddress: progressCallable?.nativeFunction.address,
         ),
