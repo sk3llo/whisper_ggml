@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:universal_io/io.dart';
@@ -71,7 +73,7 @@ class WhisperController {
       gateNoiseFloorCap: gateNoiseFloorCap,
     );
 
-    pcm16Stream.listen(
+    final StreamSubscription<Uint8List> audio = pcm16Stream.listen(
       session.feed,
       onDone: session.stop,
       onError: (Object e) {
@@ -79,6 +81,7 @@ class WhisperController {
         session.stop();
       },
     );
+    unawaited(session.done.whenComplete(audio.cancel));
 
     return session;
   }

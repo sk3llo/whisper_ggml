@@ -152,7 +152,12 @@ Good to know:
 - An **adaptive energy gate** keeps silence away from the decoder, which
   otherwise hallucinates on silent audio. For unusually loud rooms or quiet
   speakers, tune `gateNoiseFloorCap`, `gateVoiceRatio`, and `gateRmsMin`.
-- Only one live session can run at a time.
+- Only one live session can run at a time: starting another before the
+  first has stopped throws, as does a session that can't start (for
+  example, a missing model). A hot restart doesn't stop a running session,
+  so restart the app before starting the next one.
+- `session.done` completes when the session ends, through `stop()` or an
+  error; `transcribeLive` then stops listening to `pcm16Stream`.
 - Real non-speech sounds (knocks, clicks) may transcribe as bracketed
   annotations like `[door slams]`.
 - **Bring your own model:** pass `modelPath:` instead of `model:` to run

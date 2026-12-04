@@ -695,10 +695,14 @@ extern "C"
             return jsonToChar(jsonResult);
         }
 
+        // One session per process: g_stream is shared, so starting over a
+        // running session would hand its context to the new caller while
+        // the old one still feeds and stops it.
         if (g_stream.ctx != nullptr) {
-            // Dispose per the *previous* session's policy before the new
-            // session's fields overwrite it.
-            stream_dispose_ctx();
+            jsonResult["@type"] = "error";
+            jsonResult["message"] =
+                "stream_start: a live session is already running; stop it first";
+            return jsonToChar(jsonResult);
         }
         g_stream.pcmf32.clear();
         g_stream.n_transcribed = 0;
