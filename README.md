@@ -162,6 +162,12 @@ Good to know:
 - An **adaptive energy gate** keeps silence away from the decoder, which
   otherwise hallucinates on silent audio. For unusually loud rooms or quiet
   speakers, tune `gateNoiseFloorCap`, `gateVoiceRatio`, and `gateRmsMin`.
+- Pauses cost nothing: after 2 s of silence the text so far is final (later
+  partials keep it as it is) and the silent audio is dropped, so memory and
+  decode time stay flat however long a session runs.
+- `session.lag` is how far the session is behind the audio you fed. It
+  stays near zero while the device keeps up; if it keeps growing, switch to
+  a smaller model.
 - Only one live session can run at a time: starting another before the
   first has stopped throws, as does a session that can't start (for
   example, a missing model). A hot restart doesn't stop a running session,

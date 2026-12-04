@@ -627,15 +627,18 @@ extern "C"
 //                                  a parked context (issue #26)
 //
 // Partials re-decode the whole current window with no_context = true, so a
-// wrong early partial does not condition later ones. When the window grows
-// past ~25 s its text is committed and the buffer restarts, keeping memory
-// and inference time bounded (a word straddling the commit boundary may be
-// clipped — acceptable for a draft).
+// wrong early partial does not condition later ones. The window's text is
+// committed and the buffer restarts when an utterance ends
+// (STREAM_PAUSE_SAMPLES of silence) or the window grows past ~25 s (a word
+// straddling that boundary may be clipped — acceptable for a draft). With
+// nothing voiced, the window keeps only STREAM_LEAD_IN_SAMPLES, so memory
+// and the cost of each decode stay bounded however long a session pauses.
 //
-// An RMS energy gate tracks the last voiced sample: inference only runs
-// when new voiced audio has arrived, and the decoded window is trimmed
-// shortly after the last voiced sample. Without this, whisper hallucinates
-// over trailing silence (repeating earlier text or inventing phrases).
+// An RMS energy gate, measured per STREAM_GATE_FRAME, tracks the last
+// voiced sample: inference only runs when new voiced audio has arrived,
+// and the decoded window is trimmed shortly after the last voiced sample.
+// Without this, whisper hallucinates over silence (repeating earlier text,
+// inventing phrases, or emitting [BLANK_AUDIO]).
 // ---------------------------------------------------------------------------
 
 struct whisper_stream_state
@@ -698,6 +701,13 @@ static const size_t STREAM_STEP_SAMPLES   = (size_t)(1.5 * WHISPER_SAMPLE_RATE);
 static const size_t STREAM_COMMIT_SAMPLES = (size_t)(25.0 * WHISPER_SAMPLE_RATE);
 // Decode this much audio past the last voiced sample (trailing consonants).
 static const size_t STREAM_VOICE_PAD      = (size_t)(0.2 * WHISPER_SAMPLE_RATE);
+// Silence after the last voiced sample that ends an utterance.
+static const size_t STREAM_PAUSE_SAMPLES  = (size_t)(2.0 * WHISPER_SAMPLE_RATE);
+// Audio kept ahead of the next utterance, so an onset below the gate is
+// still decoded.
+static const size_t STREAM_LEAD_IN_SAMPLES = (size_t)(0.5 * WHISPER_SAMPLE_RATE);
+// The gate measures energy over at most this many samples at a time.
+static const int32_t STREAM_GATE_FRAME    = WHISPER_SAMPLE_RATE / 10;
 
 // Runs whisper_full over the current window. Caller must hold g_stream.mutex.
 static json stream_run_inference()
@@ -754,6 +764,21 @@ static json stream_run_inference()
 
     result["text"] = g_stream.committed + g_stream.last_text;
     return result;
+}
+
+// Commits the window's text and drops its samples except the last
+// STREAM_LEAD_IN_SAMPLES, which start the next window. Caller must hold
+// g_stream.mutex.
+static void stream_restart_window()
+{
+    g_stream.committed += g_stream.last_text;
+    g_stream.last_text.clear();
+    if (g_stream.pcmf32.size() > STREAM_LEAD_IN_SAMPLES) {
+        g_stream.pcmf32.erase(g_stream.pcmf32.begin(),
+                              g_stream.pcmf32.end() - STREAM_LEAD_IN_SAMPLES);
+    }
+    g_stream.n_transcribed = 0;
+    g_stream.n_voiced = 0;
 }
 
 extern "C"
@@ -865,17 +890,22 @@ extern "C"
             jsonResult["message"] = "stream_feed: stream not started";
             return jsonToChar(jsonResult);
         }
-        if (pcm != nullptr && n_samples > 0) {
+        // Frame by frame, so a large chunk (a backlog the Dart side sent as
+        // one batch) keeps its pauses instead of averaging them away.
+        for (int32_t off = 0; pcm != nullptr && off < n_samples;
+             off += STREAM_GATE_FRAME) {
+            const float *frame = pcm + off;
+            const int32_t n = std::min(STREAM_GATE_FRAME, n_samples - off);
             double sum2 = 0.0;
-            for (int32_t i = 0; i < n_samples; ++i) {
-                sum2 += (double)pcm[i] * pcm[i];
+            for (int32_t i = 0; i < n; ++i) {
+                sum2 += (double)frame[i] * frame[i];
             }
-            g_stream.pcmf32.insert(g_stream.pcmf32.end(), pcm, pcm + n_samples);
+            g_stream.pcmf32.insert(g_stream.pcmf32.end(), frame, frame + n);
 
             // Adaptive noise floor: falls quickly, rises slowly, so it
-            // tracks room tone without absorbing speech. A chunk is
+            // tracks room tone without absorbing speech. A frame is
             // voiced only when clearly above the floor.
-            const float rms = (float)std::sqrt(sum2 / n_samples);
+            const float rms = (float)std::sqrt(sum2 / n);
             if (rms < g_stream.noise_floor) {
                 g_stream.noise_floor += 0.5f * (rms - g_stream.noise_floor);
             } else {
@@ -888,6 +918,22 @@ extern "C"
                 g_stream.gate_rms_min);
             if (rms >= voice_thold) {
                 g_stream.n_voiced = g_stream.pcmf32.size();
+            }
+
+            // An utterance ends after STREAM_PAUSE_SAMPLES of silence: decode
+            // what is left of it, commit, and restart from the lead-in.
+            // Before any speech the same restart keeps only the lead-in, so
+            // silence never accumulates.
+            const bool idle = g_stream.n_voiced == 0;
+            if (idle || g_stream.pcmf32.size() - g_stream.n_voiced >=
+                            STREAM_PAUSE_SAMPLES) {
+                if (g_stream.n_voiced > g_stream.n_transcribed) {
+                    const json run = stream_run_inference();
+                    if (run["@type"] == "error") {
+                        return jsonToChar(run);
+                    }
+                }
+                stream_restart_window();
             }
         }
 

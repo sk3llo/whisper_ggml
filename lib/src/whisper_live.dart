@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -30,6 +32,13 @@ class WhisperLiveSession {
   final Completer<String> _final = Completer<String>();
   bool _stopped = false;
 
+  // One batch is with the worker at a time; audio fed meanwhile waits here
+  // and goes over as one batch, so a backlog after a slow decode costs one
+  // decode instead of one per chunk.
+  final Queue<Uint8List> _backlog = Queue<Uint8List>();
+  int _backlogBytes = 0;
+  int _inFlightBytes = 0;
+
   /// Progressively refined transcripts of the audio fed so far. Each event
   /// replaces the previous one (it is the full text, not a delta).
   Stream<String> get partials => _partials.stream;
@@ -39,10 +48,24 @@ class WhisperLiveSession {
   /// delivered on [partials]).
   Future<String> get done => _final.future;
 
+  /// How much of the audio passed to [feed] the session hasn't processed
+  /// yet. It stays near zero while the device keeps up and grows when the
+  /// model decodes slower than real time. Zero once the session has ended.
+  Duration get lag => _final.isCompleted
+      ? Duration.zero
+      : Duration(
+          microseconds: (_backlogBytes + _inFlightBytes) *
+              Duration.microsecondsPerSecond ~/
+              _bytesPerSecond,
+        );
+
   /// Feed 16 kHz mono PCM16 (little-endian) audio bytes.
   void feed(Uint8List pcm16Bytes) {
-    if (_stopped || _final.isCompleted) return;
-    _toWorker.send(['feed', pcm16Bytes]);
+    if (_stopped || _final.isCompleted || pcm16Bytes.isEmpty) return;
+    // A copy: the caller may reuse its buffer while this one waits.
+    _backlog.add(Uint8List.fromList(pcm16Bytes));
+    _backlogBytes += pcm16Bytes.length;
+    if (_inFlightBytes == 0) _sendBatch();
   }
 
   /// Finish the session: transcribe any remaining audio, release the native
@@ -50,11 +73,49 @@ class WhisperLiveSession {
   Future<String> stop() {
     if (!_stopped && !_final.isCompleted) {
       _stopped = true;
+      while (_backlogBytes > 0) {
+        _sendBatch();
+      }
       _toWorker.send(const ['stop']);
     }
     return _final.future;
   }
+
+  void _sendBatch() {
+    final int size = min(_backlogBytes, _maxBatchBytes);
+    final Uint8List batch = Uint8List(size);
+    int filled = 0;
+    while (filled < size) {
+      final Uint8List chunk = _backlog.removeFirst();
+      final int take = min(chunk.length, size - filled);
+      batch.setRange(filled, filled + take, chunk);
+      if (take < chunk.length) {
+        _backlog.addFirst(Uint8List.sublistView(chunk, take));
+      }
+      filled += take;
+    }
+    _backlogBytes -= size;
+    _inFlightBytes += size;
+    _toWorker.send(['feed', batch]);
+  }
+
+  /// The worker has processed a batch of [bytes].
+  void _onFed(int bytes) {
+    _inFlightBytes -= bytes;
+    if (_inFlightBytes == 0 &&
+        _backlogBytes > 0 &&
+        !_stopped &&
+        !_final.isCompleted) {
+      _sendBatch();
+    }
+  }
 }
+
+/// 16 kHz mono PCM16.
+const int _bytesPerSecond = 16000 * 2;
+
+/// The most audio the worker gets in one message.
+const int _maxBatchBytes = 10 * _bytesPerSecond;
 
 /// Start a live transcription session against the ggml model file at
 /// [modelPath].
@@ -144,6 +205,8 @@ Future<WhisperLiveSession> startWhisperLiveSession({
       case 'partial':
         lastText = msg[1] as String;
         if (!partials.isClosed) partials.add(lastText);
+      case 'fed':
+        session!._onFed(msg[1] as int);
       case 'final':
         lastText = msg[1] as String;
         finish(null);
@@ -251,14 +314,8 @@ Future<void> _stopNativeStream() async {
 }
 
 /// Worker isolate: owns all FFI calls so whisper_full never blocks the UI
-/// isolate. Messages arriving while inference runs simply queue in the
-/// mailbox; the native side only re-runs inference once enough new audio
-/// has accumulated, so queued chunks drain quickly.
-///
-/// Note: backpressure is bounded only by decode speed. On devices where the
-/// model decodes slower than real time, the mailbox and the native window
-/// grow and partial latency drifts behind the audio. If that becomes a
-/// target, cap the window or surface an "audio seconds behind" metric.
+/// isolate. Every 'feed' is answered with 'fed' unless the session fails:
+/// the session sends its next batch only after that answer.
 void _liveWorker(SendPort toMain) {
   final _StreamLib native;
   try {
@@ -309,7 +366,8 @@ void _liveWorker(SendPort toMain) {
             toMain.send(const ['started']);
           }
         case 'feed':
-          Uint8List bytes = msg[1] as Uint8List;
+          final Uint8List batch = msg[1] as Uint8List;
+          Uint8List bytes = batch;
           // Normalize the chunk: asInt16List needs an even byte offset, and
           // an odd-length chunk would shift every following sample by one
           // byte (silent corruption), so the trailing byte is carried into
@@ -330,30 +388,37 @@ void _liveWorker(SendPort toMain) {
               bytes = merged;
             }
           }
-          if (bytes.isEmpty) return;
-          final Int16List samples =
-              bytes.buffer.asInt16List(bytes.offsetInBytes, bytes.length ~/ 2);
-          final Pointer<Float> pcm = malloc.allocate<Float>(
-            samples.length * sizeOf<Float>(),
-          );
-          final Map<String, dynamic> result;
-          try {
-            final Float32List dest = pcm.asTypedList(samples.length);
-            for (int i = 0; i < samples.length; i++) {
-              dest[i] = samples[i] / 32768.0;
+          String? error;
+          if (bytes.isNotEmpty) {
+            final Int16List samples = bytes.buffer
+                .asInt16List(bytes.offsetInBytes, bytes.length ~/ 2);
+            final Pointer<Float> pcm = malloc.allocate<Float>(
+              samples.length * sizeOf<Float>(),
+            );
+            final Map<String, dynamic> result;
+            try {
+              final Float32List dest = pcm.asTypedList(samples.length);
+              for (int i = 0; i < samples.length; i++) {
+                dest[i] = samples[i] / 32768.0;
+              }
+              result = native.take(native.feed(pcm, samples.length));
+            } finally {
+              malloc.free(pcm);
             }
-            result = native.take(native.feed(pcm, samples.length));
-          } finally {
-            malloc.free(pcm);
+            if (result['@type'] == 'error') {
+              error = result['message'] as String? ?? 'stream_feed failed';
+            } else {
+              final String text = result['text'] as String? ?? '';
+              if (text != lastPartial) {
+                lastPartial = text;
+                toMain.send(['partial', text]);
+              }
+            }
           }
-          if (result['@type'] == 'error') {
-            fail(result['message'] as String? ?? 'stream_feed failed');
+          if (error != null) {
+            fail(error);
           } else {
-            final String text = result['text'] as String? ?? '';
-            if (text != lastPartial) {
-              lastPartial = text;
-              toMain.send(['partial', text]);
-            }
+            toMain.send(['fed', batch.length]);
           }
         case 'stop':
           holdsStream = false;
