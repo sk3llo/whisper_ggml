@@ -275,7 +275,8 @@ json transcribe(json jsonBody)
     json jsonResult;
     jsonResult["@type"] = "transcribe";
 
-    if (whisper_lang_id(params.language.c_str()) == -1)
+    // "auto" (or empty) asks whisper.cpp to detect the language, as on Android.
+    if (params.language != "" && params.language != "auto" && whisper_lang_id(params.language.c_str()) == -1)
     {
         jsonResult["@type"] = "error";
         jsonResult["message"] = "error: unknown language";
