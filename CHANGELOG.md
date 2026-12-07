@@ -1,3 +1,8 @@
+## 2.14.1
+
+* **Fixed: on iOS and macOS, `language: 'auto'` failed with `error: unknown language`** ([#35](https://github.com/sk3llo/whisper_ggml/pull/35)). The Apple shims check the language code against whisper.cpp's language table before transcribing. The plugin had added `auto` to that table in 1.6.0, and the whisper.cpp update in 2.0.0 dropped it, so from then on the check rejected `auto` and the language was never detected there. `auto` and an empty language now detect it, as they already did on Android, Linux and Windows. The default, `en`, was not affected. Contributed by @SiwonP
+* Verified: a new native test transcribes the JFK sample with `auto` and with an empty language. It fails on 2.14.0 with `error: unknown language` and passes on this release, along with the other six, through `tool/native_test.sh` on macOS. On the iOS simulator (iOS 26.5), the example app's JFK sample, which uses `auto`, transcribes correctly. Android, Linux and Windows are unchanged and were not run again
+
 ## 2.14.0
 
 * **A WAV that whisper.cpp reads is no longer converted.** A 16 kHz 16-bit PCM WAV, mono or stereo, goes straight to whisper.cpp, with no FFmpeg run and no temporary copy (115 MB per hour of audio). That covers recordings from the `record` package with `AudioEncoder.wav` and `sampleRate: 16000`. Any other file, including a WAV whose header the recorder never finished, is converted as before
