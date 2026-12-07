@@ -1,9 +1,9 @@
 # Native tests
 
 `flutter test` runs the unit tests in `test/`, which never load the native
-library. The tests here do: batch transcription, live sessions, a missing
-model, the one-session rule and long pauses, against a real build of the
-plugin. Run them on macOS and Windows before every release.
+library. The tests here do: batch transcription, language detection, live
+sessions, a missing model, the one-session rule and long pauses, against a
+real build of the plugin. Run them on macOS and Windows before every release.
 
 - macOS: `tool/native_test.sh`
 - Windows: `powershell -ExecutionPolicy Bypass -File tool\native_test.ps1`

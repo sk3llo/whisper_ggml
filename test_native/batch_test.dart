@@ -29,6 +29,27 @@ void main() {
   );
 
   test(
+    'language "auto" or "" detects the language',
+    () async {
+      for (final String language in <String>['auto', '']) {
+        final WhisperTranscribeResponse response =
+            await const Whisper(model: WhisperModel.tiny)
+                .transcribe(
+                  transcribeRequest: TranscribeRequest(
+                    audio: wavPath,
+                    language: language,
+                  ),
+                  modelPath: modelPath,
+                )
+                .timeout(const Duration(minutes: 2));
+        expect(countOf('country', response.text), 2, reason: '"$language"');
+      }
+    },
+    skip: skipReason,
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
+
+  test(
     'a request whose model is missing fails',
     () async {
       await expectLater(
